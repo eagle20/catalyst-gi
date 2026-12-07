@@ -16,6 +16,7 @@ import { getSessionCustomerAccessToken } from '~/auth';
 import { client } from '~/client';
 import { readFragment } from '~/client/graphql';
 import { revalidate } from '~/client/revalidate-target';
+import { CookiePreferencesButton } from '~/components/consent-manager/cookie-preferences-button';
 import { CurrencyCode } from '~/components/header/fragment';
 import { logoTransformer } from '~/data-transformers/logo-transformer';
 import { getPreferredCurrencyCode } from '~/lib/currency';
@@ -80,6 +81,7 @@ const getFooterData = cache(async () => {
 export const Footer = async () => {
   const t = await getTranslations('Components.Footer');
   const data = await getFooterData();
+  const cookieConsentEnabled = data.settings?.privacy?.cookieConsentEnabled ?? false;
 
   const logo = data.settings ? logoTransformer(data.settings) : '';
 
@@ -146,6 +148,15 @@ export const Footer = async () => {
       contactInformation={contactInformation}
       contactTitle={t('contactUs')}
       copyright={copyright}
+      legalActions={
+        // Lets shoppers change or withdraw cookie consent at any time.
+        cookieConsentEnabled ? (
+          <CookiePreferencesButton
+            className="rounded underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--footer-focus,hsl(var(--primary)))]"
+            label={t('cookiePreferences')}
+          />
+        ) : undefined
+      }
       logo={logo}
       logoHref="/"
       logoLabel={t('home')}
