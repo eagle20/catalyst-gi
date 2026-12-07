@@ -16,11 +16,31 @@ export const getConsentCookie = () => {
 
   if (!cookie) return null;
 
+  // An unreadable cookie never grants optional tracking: callers treat `null`
+  // as "no consent", which keeps every optional category denied.
   try {
-    const consent = parseCompactFormat(cookie);
+    const result = ConsentCookieSchema.safeParse(parseCompactFormat(decodeURIComponent(cookie)));
 
-    return ConsentCookieSchema.parse(consent);
+    if (result.success) {
+      return result.data;
+    }
+
+    warnInvalidConsentCookie(result.error.issues.map((issue) => issue.path.join('.')));
   } catch {
-    return null;
+    warnInvalidConsentCookie([]);
   }
+
+  return null;
 };
+
+// Development-only diagnostics. Logs which fields failed, never the cookie value.
+function warnInvalidConsentCookie(fields: string[]) {
+  if (process.env.NODE_ENV !== 'development') return;
+
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[consent] Ignoring invalid ${CONSENT_COOKIE_NAME} cookie${
+      fields.length ? ` (invalid fields: ${fields.join(', ')})` : ''
+    }; optional consent treated as denied.`,
+  );
+}

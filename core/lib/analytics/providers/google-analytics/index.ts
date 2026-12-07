@@ -1,5 +1,20 @@
 import { AnalyticsProvider } from '~/lib/analytics/types';
 
+import {
+  allowsGoogleTag,
+  consentKey,
+  getCookieDomains,
+  getRevokedGoogleCookies,
+  toGoogleConsent,
+} from './consent-mode';
+
+type GtagFn = (...args: unknown[]) => void;
+
+interface GtagWindow {
+  [dataLayerName: string]: unknown;
+  gtag?: GtagFn;
+}
+
 export interface GoogleAnalyticsConfig {
   gaId: string;
   consentModeEnabled?: boolean;
@@ -17,8 +32,12 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
   readonly navigation = this.getNavigationEvents();
   readonly consent = this.getConsentEvents();
 
-  private readonly dataLayerScriptId = 'data-layer-script';
   private readonly gtagScriptId = 'gtag-script';
+
+  // Whether the Google tag has been set up on this page.
+  #loaded = false;
+  // Last consent state sent to Google, used to skip identical updates.
+  #lastConsentKey: string | null = null;
 
   constructor(private readonly config: GoogleAnalyticsConfig) {
     this.validateConfig();
@@ -35,9 +54,19 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
       throw new Error('Google Analytics is only available in the browser environment');
     }
 
-    this.initializeDataLayer();
-    this.initializeConsent();
-    this.initializeGTM();
+    if (!this.config.consentModeEnabled) {
+      this.load(null);
+
+      return;
+    }
+
+    // Basic consent mode: don't load the Google tag (or send anything to Google)
+    // until the shopper has granted analytics or advertising consent.
+    const consent = this.config.getConsent?.() ?? null;
+
+    if (allowsGoogleTag(consent)) {
+      this.load(consent);
+    }
   }
 
   private validateConfig() {
@@ -50,60 +79,71 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
     }
   }
 
-  private initializeDataLayer() {
-    const existingScript = document.getElementById(this.dataLayerScriptId);
-
-    if (existingScript) {
-      return;
-    }
-
-    const script = document.createElement('script');
-
-    script.id = this.dataLayerScriptId;
-    script.type = 'text/javascript';
-    script.nonce = this.config.nonce;
-    script.innerHTML = `
-      window['${this.config.dataLayerName}'] = window['${this.config.dataLayerName}'] || [];
-      function gtag(){window['${this.config.dataLayerName}'].push(arguments);}
-      gtag('js', new Date());
-
-      ${this.config.developerId ? `gtag('set', 'developer_id.${this.config.developerId}', true)` : ''};
-      gtag('config', '${this.config.gaId}' ${this.config.debugMode ? ",{ 'debug_mode': true }" : ''});
-    `;
-
-    document.body.appendChild(script);
+  private getWindow(): GtagWindow {
+    // The data layer name is configurable, so window needs an index signature here.
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    return window as unknown as GtagWindow;
   }
 
-  private initializeConsent() {
-    if (!this.config.consentModeEnabled || !this.config.getConsent) {
+  private gtag(...args: unknown[]) {
+    if (!this.#loaded) {
       return;
     }
 
-    const consent = this.config.getConsent();
-
-    if (!consent) {
-      // Set default consent to denied if no consent is available
-      gtag('consent', 'default', {
-        ad_storage: 'denied',
-        ad_user_data: 'denied',
-        ad_personalization: 'denied',
-        analytics_storage: 'denied',
-        wait_for_update: 500,
-      });
-
-      return;
-    }
-
-    gtag('consent', 'default', {
-      ad_storage: consent.marketing ? 'granted' : 'denied',
-      ad_user_data: consent.marketing ? 'granted' : 'denied',
-      ad_personalization: consent.marketing ? 'granted' : 'denied',
-      analytics_storage: consent.measurement ? 'granted' : 'denied',
-      wait_for_update: 500,
-    });
+    this.getWindow().gtag?.(...args);
   }
 
-  private initializeGTM() {
+  // Sets up the Google tag in the order Google requires: data layer and gtag(),
+  // then consent defaults, then configuration, then the gtag.js library.
+  private load(consent: Analytics.Consent.ConsentValues | null) {
+    if (this.#loaded) {
+      return;
+    }
+
+    const win = this.getWindow();
+    const dataLayerName = this.config.dataLayerName ?? 'dataLayer';
+    const existingDataLayer = win[dataLayerName];
+    const dataLayer: unknown[] = Array.isArray(existingDataLayer) ? existingDataLayer : [];
+
+    win[dataLayerName] = dataLayer;
+
+    if (!win.gtag) {
+      win.gtag = function gtag() {
+        // gtag.js only processes the `arguments` object, not plain arrays.
+        // eslint-disable-next-line prefer-rest-params
+        dataLayer.push(arguments);
+      };
+    }
+
+    this.#loaded = true;
+
+    if (this.config.consentModeEnabled) {
+      this.setTagDisabled(consent);
+
+      const params = toGoogleConsent(consent);
+
+      this.gtag('consent', 'default', params);
+      this.#lastConsentKey = consentKey(params);
+    }
+
+    this.gtag('js', new Date());
+
+    if (this.config.developerId) {
+      this.gtag('set', `developer_id.${this.config.developerId}`, true);
+    }
+
+    this.gtag('config', this.config.gaId, this.config.debugMode ? { debug_mode: true } : {});
+
+    this.loadGtagScript();
+  }
+
+  // Basic consent mode: once the tag is loaded, a full withdrawal must stop all
+  // hits (including cookieless pings), so use Google's documented opt-out flag.
+  private setTagDisabled(consent: Analytics.Consent.ConsentValues | null) {
+    this.getWindow()[`ga-disable-${this.config.gaId}`] = !allowsGoogleTag(consent);
+  }
+
+  private loadGtagScript() {
     const existingScript = document.getElementById(this.gtagScriptId);
 
     if (existingScript) {
@@ -113,16 +153,48 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
     const script = document.createElement('script');
 
     script.id = this.gtagScriptId;
-    script.nonce = this.config.nonce;
+    script.async = true;
+
+    if (this.config.nonce) {
+      script.nonce = this.config.nonce;
+    }
+
     script.src = `https://www.googletagmanager.com/gtag/js?id=${this.config.gaId}`;
 
     document.head.appendChild(script);
   }
 
+  private removeRevokedCookies(params: ReturnType<typeof toGoogleConsent>) {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const cookieNames = document.cookie
+      .split(';')
+      .map((cookie) => cookie.split('=')[0]?.trim() ?? '')
+      .filter(Boolean);
+
+    const revoked = getRevokedGoogleCookies(cookieNames, params);
+
+    if (revoked.length === 0) {
+      return;
+    }
+
+    const domains = getCookieDomains(window.location.hostname);
+
+    revoked.forEach((name) => {
+      domains.forEach((domain) => {
+        const domainAttr = domain ? `; domain=${domain}` : '';
+
+        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domainAttr}`;
+      });
+    });
+  }
+
   private getCartEvents() {
     return {
       cartViewed: (payload, metadata) => {
-        gtag('event', 'view_cart', {
+        this.gtag('event', 'view_cart', {
           event_id: metadata.eventUuid,
           channel_id: metadata.channelId,
           currency: payload.currency,
@@ -146,7 +218,7 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
         });
       },
       productAdded: (payload, metadata) => {
-        gtag('event', 'add_to_cart', {
+        this.gtag('event', 'add_to_cart', {
           event_id: metadata.eventUuid,
           channel_id: metadata.channelId,
           currency: payload.currency,
@@ -170,7 +242,7 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
         });
       },
       productRemoved: (payload, metadata) => {
-        gtag('event', 'remove_from_cart', {
+        this.gtag('event', 'remove_from_cart', {
           event_id: metadata.eventUuid,
           channel_id: metadata.channelId,
           currency: payload.currency,
@@ -199,7 +271,7 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
   private getNavigationEvents() {
     return {
       categoryViewed: (payload, metadata) => {
-        gtag('event', 'view_item_list', {
+        this.gtag('event', 'view_item_list', {
           event_id: metadata.eventUuid,
           channel_id: metadata.channelId,
           item_list_id: payload.id,
@@ -223,7 +295,7 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
         });
       },
       productViewed: (payload, metadata) => {
-        gtag('event', 'view_item', {
+        this.gtag('event', 'view_item', {
           event_id: metadata.eventUuid,
           channel_id: metadata.channelId,
           currency: payload.currency,
@@ -252,12 +324,34 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
   private getConsentEvents() {
     return {
       consentUpdated: (consent) => {
-        gtag('consent', 'update', {
-          ad_storage: consent.marketing ? 'granted' : 'denied',
-          ad_user_data: consent.marketing ? 'granted' : 'denied',
-          ad_personalization: consent.marketing ? 'granted' : 'denied',
-          analytics_storage: consent.measurement ? 'granted' : 'denied',
-        });
+        if (!this.config.consentModeEnabled || typeof window === 'undefined') {
+          return;
+        }
+
+        const params = toGoogleConsent(consent);
+
+        if (!this.#loaded) {
+          // Basic consent mode: the first grant loads the tag, with the shopper's
+          // choice as the consent default.
+          if (allowsGoogleTag(consent)) {
+            this.load(consent);
+          }
+
+          this.removeRevokedCookies(params);
+
+          return;
+        }
+
+        this.setTagDisabled(consent);
+
+        const key = consentKey(params);
+
+        if (key !== this.#lastConsentKey) {
+          this.gtag('consent', 'update', params);
+          this.#lastConsentKey = key;
+        }
+
+        this.removeRevokedCookies(params);
       },
     } satisfies Analytics.Consent.ProviderEvents;
   }
