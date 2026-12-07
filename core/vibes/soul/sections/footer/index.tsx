@@ -43,6 +43,8 @@ export interface FooterProps {
   logo: Streamable<string | Image | null>;
   sections: Streamable<Section[]>;
   copyright?: Streamable<string>;
+  /** Rendered under the copyright line, e.g. a cookie preferences control. */
+  legalActions?: ReactNode;
   contactInformation?: Streamable<ContactInformation>;
   paymentIcons?: Streamable<ReactNode[]>;
   socialMediaLinks?: Streamable<SocialMediaLink[]>;
@@ -88,6 +90,7 @@ export const Footer = ({
   trustBadges,
   trustBadgesLabel,
   copyright: streamableCopyright,
+  legalActions,
   className,
   logoHref = '#',
   logoLabel = 'Home',
@@ -228,6 +231,11 @@ export const Footer = ({
               }
             }}
           </Stream>
+          {legalActions != null && (
+            <div className="mt-2 text-sm text-[var(--footer-copyright,hsl(var(--contrast-400)))]">
+              {legalActions}
+            </div>
+          )}
           <Stream fallback={null} value={streamablePaymentIcons}>
             {(paymentIcons) => {
               if (paymentIcons != null && paymentIcons.length > 0) {
@@ -238,7 +246,6 @@ export const Footer = ({
             }}
           </Stream>
         </div>
-
       </div>
     </footer>
   );

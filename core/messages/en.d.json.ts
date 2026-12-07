@@ -693,7 +693,8 @@ declare const messages: {
       "categories": "Categories",
       "brands": "Brands",
       "navigate": "Navigate",
-      "giftCertificates": "Gift certificates"
+      "giftCertificates": "Gift certificates",
+      "cookiePreferences": "Cookie preferences"
     },
     "Subscribe": {
       "title": "Sign up for our newsletter",

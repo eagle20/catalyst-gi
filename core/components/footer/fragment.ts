@@ -4,6 +4,9 @@ export const FooterFragment = graphql(`
   fragment FooterFragment on Site {
     settings {
       storeName
+      privacy {
+        cookieConsentEnabled
+      }
       contact {
         address
         phone
