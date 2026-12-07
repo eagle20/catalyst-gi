@@ -1,7 +1,7 @@
 'use client';
 
 import { useConsentManager } from '@c15t/nextjs/client';
-import { PropsWithChildren, useEffect, useRef } from 'react';
+import { PropsWithChildren, useEffect } from 'react';
 
 import { FragmentOf } from '~/client/graphql';
 import { Analytics } from '~/lib/analytics';
@@ -56,8 +56,8 @@ export function AnalyticsProvider({
   settings,
   children,
 }: PropsWithChildren<Props>) {
-  const { consents } = useConsentManager();
-  const prevConsentsRef = useRef<Record<string, boolean> | null>(null);
+  const { consents, hasConsented } = useConsentManager();
+  const hasDecided = hasConsented();
 
   const analytics = getAnalytics({
     channelId,
@@ -65,26 +65,32 @@ export function AnalyticsProvider({
     settings,
   });
 
-  // Update consent when user changes preferences
+  const { functionality, marketing, measurement, necessary } = consents;
+
+  // Sync Google consent from c15t's state rather than the consent cookie: c15t
+  // updates its state before persisting the cookie, so the cookie is stale (or
+  // missing on a first visit) when this runs. This covers the first choice,
+  // later changes and withdrawals. The provider skips identical updates.
   useEffect(() => {
-    if (!isCookieConsentEnabled || !analytics) {
+    if (!isCookieConsentEnabled || !analytics || !hasDecided) {
       return;
     }
 
-    const currentConsents = consents;
-    const prevConsents = prevConsentsRef.current;
-
-    // Check if consents have changed
-    if (prevConsents && JSON.stringify(currentConsents) !== JSON.stringify(prevConsents)) {
-      const consentState = getConsent();
-
-      if (consentState) {
-        analytics.consent.consentUpdated(consentState);
-      }
-    }
-
-    prevConsentsRef.current = currentConsents;
-  }, [isCookieConsentEnabled, analytics, consents]);
+    analytics.consent.consentUpdated({
+      functionality: Boolean(functionality),
+      marketing: Boolean(marketing),
+      measurement: Boolean(measurement),
+      necessary: Boolean(necessary),
+    });
+  }, [
+    isCookieConsentEnabled,
+    analytics,
+    hasDecided,
+    functionality,
+    marketing,
+    measurement,
+    necessary,
+  ]);
 
   return <AnalyticsProviderLib analytics={analytics ?? null}>{children}</AnalyticsProviderLib>;
 }
