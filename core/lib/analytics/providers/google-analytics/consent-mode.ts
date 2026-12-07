@@ -31,12 +31,6 @@ export function toGoogleConsent(consent: ConsentValues | null): GoogleConsentPar
   };
 }
 
-// Basic consent mode: the Google tag is only loaded once the shopper has granted
-// a category that Google tags actually use.
-export function allowsGoogleTag(consent: ConsentValues | null): boolean {
-  return Boolean(consent?.measurement || consent?.marketing);
-}
-
 export function consentKey(params: GoogleConsentParams): string {
   return [
     params.ad_storage,

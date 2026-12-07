@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  allowsGoogleTag,
   consentKey,
   DENIED_GOOGLE_CONSENT,
   getCookieDomains,
@@ -46,16 +45,6 @@ describe('toGoogleConsent', () => {
 
   it('does not grant anything for functionality-only consent', () => {
     expect(toGoogleConsent(consent({ functionality: true }))).toEqual(DENIED_GOOGLE_CONSENT);
-  });
-});
-
-describe('allowsGoogleTag', () => {
-  it('only allows the tag when analytics or marketing is granted', () => {
-    expect(allowsGoogleTag(null)).toBe(false);
-    expect(allowsGoogleTag(consent())).toBe(false);
-    expect(allowsGoogleTag(consent({ functionality: true }))).toBe(false);
-    expect(allowsGoogleTag(consent({ measurement: true }))).toBe(true);
-    expect(allowsGoogleTag(consent({ marketing: true }))).toBe(true);
   });
 });
 

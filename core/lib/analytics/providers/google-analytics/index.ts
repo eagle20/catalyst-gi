@@ -1,7 +1,6 @@
 import { AnalyticsProvider } from '~/lib/analytics/types';
 
 import {
-  allowsGoogleTag,
   consentKey,
   getCookieDomains,
   getRevokedGoogleCookies,
@@ -54,19 +53,10 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
       throw new Error('Google Analytics is only available in the browser environment');
     }
 
-    if (!this.config.consentModeEnabled) {
-      this.load(null);
-
-      return;
-    }
-
-    // Basic consent mode: don't load the Google tag (or send anything to Google)
-    // until the shopper has granted analytics or advertising consent.
-    const consent = this.config.getConsent?.() ?? null;
-
-    if (allowsGoogleTag(consent)) {
-      this.load(consent);
-    }
+    // Advanced consent mode: the Google tag always loads. New visitors start with
+    // every optional permission denied (cookieless pings only); a saved choice is
+    // restored as the default.
+    this.load(this.config.consentModeEnabled ? (this.config.getConsent?.() ?? null) : null);
   }
 
   private validateConfig() {
@@ -118,12 +108,16 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
     this.#loaded = true;
 
     if (this.config.consentModeEnabled) {
-      this.setTagDisabled(consent);
-
       const params = toGoogleConsent(consent);
 
       this.gtag('consent', 'default', params);
       this.#lastConsentKey = consentKey(params);
+
+      // While ad_storage is denied, redact ad click identifiers from pings and
+      // pass them through internal links instead, so conversions can still be
+      // attributed without advertising cookies.
+      this.gtag('set', 'ads_data_redaction', true);
+      this.gtag('set', 'url_passthrough', true);
     }
 
     this.gtag('js', new Date());
@@ -135,12 +129,6 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
     this.gtag('config', this.config.gaId, this.config.debugMode ? { debug_mode: true } : {});
 
     this.loadGtagScript();
-  }
-
-  // Basic consent mode: once the tag is loaded, a full withdrawal must stop all
-  // hits (including cookieless pings), so use Google's documented opt-out flag.
-  private setTagDisabled(consent: Analytics.Consent.ConsentValues | null) {
-    this.getWindow()[`ga-disable-${this.config.gaId}`] = !allowsGoogleTag(consent);
   }
 
   private loadGtagScript() {
@@ -331,18 +319,12 @@ export class GoogleAnalyticsProvider implements AnalyticsProvider {
         const params = toGoogleConsent(consent);
 
         if (!this.#loaded) {
-          // Basic consent mode: the first grant loads the tag, with the shopper's
-          // choice as the consent default.
-          if (allowsGoogleTag(consent)) {
-            this.load(consent);
-          }
-
+          // Not initialized yet: load with this choice as the consent default.
+          this.load(consent);
           this.removeRevokedCookies(params);
 
           return;
         }
-
-        this.setTagDisabled(consent);
 
         const key = consentKey(params);
 
