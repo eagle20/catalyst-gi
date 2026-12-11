@@ -26,6 +26,7 @@ import {
   ProductDetailFormAction,
   StockDisplayData,
 } from './product-detail-form';
+import { ProductShipping, type ProductShippingMessage } from './product-shipping';
 import { RatingLink } from './rating-link';
 import { Field } from './schema';
 
@@ -108,6 +109,7 @@ export interface ProductDetailProps<F extends Field> {
   sku?: Streamable<string>;
   inventoryTracking?: Streamable<string | null>;
   inventoryLevel?: Streamable<{ value: number } | null>;
+  shipping?: Streamable<ProductShippingMessage | null>;
   promotions?: Streamable<any>;
   giftProducts?: Streamable<any>;
   documents?: Streamable<Array<{ label: string; url: string }>>;
@@ -160,6 +162,7 @@ export function ProductDetail<F extends Field>({
   sku,
   inventoryTracking,
   inventoryLevel,
+  shipping,
   promotions,
   giftProducts,
   documents,
@@ -380,6 +383,11 @@ export function ProductDetail<F extends Field>({
 
                         return <p className="text-base font-semibold text-green-700">✓ In Stock</p>;
                       }}
+                    </Stream>
+                  )}
+                  {shipping && (
+                    <Stream fallback={null} value={shipping}>
+                      {(message) => <ProductShipping shipping={message} />}
                     </Stream>
                   )}
                   {promotionCallouts != null && (

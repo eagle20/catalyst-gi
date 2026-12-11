@@ -7,6 +7,7 @@ import { SearchParams } from 'nuqs/server';
 import { Stream, Streamable } from '@/vibes/soul/lib/streamable';
 import { type Breadcrumb } from '@/vibes/soul/sections/breadcrumbs';
 import { FeaturedProductCarousel } from '@/vibes/soul/sections/featured-product-carousel';
+import { type ProductShippingMessage } from '@/vibes/soul/sections/product-detail/product-shipping';
 import { ProductVideos } from '@/vibes/soul/sections/product-detail/product-videos';
 import { SectionLayout } from '@/vibes/soul/sections/section-layout';
 import { auth, getSessionCustomerAccessToken } from '~/auth';
@@ -20,6 +21,7 @@ import { generateSSOUrl } from '~/lib/b2b/sso';
 import { getPreferredCurrencyCode } from '~/lib/currency';
 import { getMakeswiftPageMetadata } from '~/lib/makeswift';
 import { ProductDetail } from '~/lib/makeswift/components/product-detail';
+import { resolveProductShipping } from '~/lib/product-shipping';
 import { getProductPromotionBadges } from '~/lib/promotion-badges';
 import { getRecaptchaSiteKey } from '~/lib/recaptcha';
 import { DEFAULT_SITE_NAME } from '~/lib/seo';
@@ -40,6 +42,7 @@ import {
   getProductPageMetadata,
   getProductPricingAndRelatedProducts,
   getProductPromotionData,
+  getProductShippingRest,
   getStreamableProduct,
   getStreamableProductInventory,
 } from './page-data';
@@ -288,6 +291,34 @@ export default async function Product({ params, searchParams }: Props) {
     return productRest && typeof productRest.inventory_level === 'number'
       ? { value: productRest.inventory_level }
       : null;
+  });
+
+  // GI: free / flat-rate shipping message from the product's BigCommerce shipping
+  // settings (the selected variant's, when it has its own). Hidden on any error.
+  const streamableShipping = Streamable.from(async (): Promise<ProductShippingMessage | null> => {
+    const [shippingData, sku, pricingProduct, preferredCurrency] = await Promise.all([
+      getProductShippingRest(productId),
+      streamableProductSku,
+      streamableProductPricingAndRelatedProducts,
+      getPreferredCurrencyCode(),
+    ]);
+
+    const shipping = shippingData ? resolveProductShipping(shippingData, sku) : null;
+
+    if (!shipping) return null;
+
+    if (shipping.kind === 'free') return { kind: 'free' };
+
+    // Flat rates are stored in the store's default currency. A preferred-currency
+    // cookie only exists for a non-default currency, where the amount would be wrong.
+    const currency = pricingProduct?.pricesExcludingTax?.price.currencyCode;
+
+    if (preferredCurrency || !currency) return null;
+
+    return {
+      kind: 'flat',
+      flatRateLabel: format.number(shipping.amount, { style: 'currency', currency }),
+    };
   });
 
   // GI: gift (free tool) promotions
@@ -554,6 +585,7 @@ export default async function Product({ params, searchParams }: Props) {
           quantityLabel={t('ProductDetails.quantity')}
           recaptchaSiteKey={recaptchaSiteKey}
           reviewFormAction={submitReview}
+          shipping={streamableShipping}
           sku={streamableProductSku}
           thumbnailLabel={t('ProductDetails.thumbnail')}
           user={streamableUser}
