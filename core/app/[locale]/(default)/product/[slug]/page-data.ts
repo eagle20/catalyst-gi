@@ -9,6 +9,7 @@ import { graphql, VariablesOf } from '~/client/graphql';
 import { revalidate } from '~/client/revalidate-target';
 import { FeaturedProductsCarouselFragment } from '~/components/featured-products-carousel/fragment';
 import { ProductVariantsInventoryFragment } from '~/components/product-variants-inventory/fragment';
+import { type CatalogProductShipping, CatalogProductShippingSchema } from '~/lib/product-shipping';
 
 import { ProductSchemaFragment } from './_components/product-schema/fragment';
 import { ProductViewedFragment } from './_components/product-viewed/fragment';
@@ -585,3 +586,50 @@ export const getProductPromotionData = cache(async (entityId: number) => {
     return { promotions: null, giftProducts: null };
   }
 });
+
+// GI: free / flat-rate shipping settings for a product and its variants, for the
+// shipping message on the product page. Catalog REST API (server-side token);
+// cached like the rest of the product data. Returns null on any error so the
+// message is simply hidden.
+export const getProductShippingRest = cache(
+  async (productId: number): Promise<CatalogProductShipping | null> => {
+    const storeHash = process.env.BIGCOMMERCE_STORE_HASH;
+    const token = process.env.BIGCOMMERCE_ACCESS_TOKEN;
+
+    if (!storeHash || !token) return null;
+
+    const params = new URLSearchParams({
+      include: 'variants',
+      include_fields: 'is_free_shipping,fixed_cost_shipping_price',
+    });
+
+    try {
+      const response = await fetch(
+        `https://api.bigcommerce.com/stores/${storeHash}/v3/catalog/products/${productId}?${params.toString()}`,
+        {
+          headers: { 'X-Auth-Token': token, Accept: 'application/json' },
+          next: { revalidate },
+        },
+      );
+
+      if (!response.ok) {
+        // eslint-disable-next-line no-console
+        console.error(`[product-shipping] product ${productId}: ${response.status}`);
+
+        return null;
+      }
+
+      const body: unknown = await response.json();
+      const parsed = CatalogProductShippingSchema.safeParse(
+        typeof body === 'object' && body !== null && 'data' in body ? body.data : null,
+      );
+
+      return parsed.success ? parsed.data : null;
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error(`[product-shipping] product ${productId}:`, error);
+
+      return null;
+    }
+  },
+);
